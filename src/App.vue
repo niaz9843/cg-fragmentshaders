@@ -1,5 +1,5 @@
 <script setup>
-import { reactive, onMounted } from 'vue';
+import { shallowReactive, onMounted } from 'vue';
 
 import { Engine } from '@babylonjs/core/Engines/engine';
 import { Scene } from '@babylonjs/core/scene';
@@ -9,10 +9,12 @@ import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 import { ShaderMaterial } from '@babylonjs/core/Materials/shaderMaterial';
 import { VideoTexture } from '@babylonjs/core/Materials/Textures/videoTexture';
+import '@babylonjs/core/Engines/Extensions/engine.dynamicTexture';
+import '@babylonjs/core/Engines/Extensions/engine.videoTexture';
 
 const BASE_URL = import.meta.env.BASE_URL || '/';
 
-let data = reactive({
+let data = shallowReactive({
     gl: null,
     scene: null,
     filter_button: null,
@@ -35,7 +37,7 @@ let data = reactive({
 function createShaderMaterial(shader, scene) {
     let material = new ShaderMaterial(shader, scene, BASE_URL + 'shaders/' + shader, {
         attributes: ['position', 'uv'],
-        uniforms: ['worldViewProjection'],
+        uniforms: ['worldViewProjection', 'time'],
         samplers: ['image']
     });
     material.backFaceCulling = false;
@@ -43,11 +45,10 @@ function createShaderMaterial(shader, scene) {
 }
 
 function selectFilter(event) {
-    data.filter = event.target.id;
+    data.filter = event.currentTarget.id.replace('_button', '');
     data.filter_button.setAttribute('selected', 'false');
-    let new_filter_button = document.getElementById(event.target.id + '_button');
-    new_filter_button.setAttribute('selected', 'true');
-    data.filter_button = new_filter_button;
+    event.currentTarget.setAttribute('selected', 'true');
+    data.filter_button = event.currentTarget;
 }
 
 function toggleImageInput(event) {
@@ -184,6 +185,10 @@ onMounted(() => {
 
     // Animation function - called before each frame gets rendered
     data.scene.onBeforeRenderObservable.add(() => {
+        
+        // Pass elapsed time to the ripple shader
+        data.materials.ripple.setFloat('time', performance.now() / 1000);
+
         if (data.filter !== rect.material.name) {
             rect.material = data.materials[data.filter];
         }

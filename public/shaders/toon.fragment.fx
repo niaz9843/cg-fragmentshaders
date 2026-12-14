@@ -11,6 +11,12 @@ uniform sampler2D image;
 out vec4 FragColor;
 
 void main() {
-    // Color
-    FragColor = texture(image, model_uv);
+    // Retrieve the original pixel color
+    vec4 color = texture(image, model_uv);
+
+    // Round RGB components to five color levels
+    vec3 toonColor = round(color.rgb * 4.0) / 4.0;
+
+    // Output the cartoon color
+    FragColor = vec4(toonColor, color.a);
 }
