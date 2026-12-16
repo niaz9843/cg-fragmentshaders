@@ -4,10 +4,11 @@ import { shallowReactive, onMounted } from 'vue';
 import { Engine } from '@babylonjs/core/Engines/engine';
 import { Scene } from '@babylonjs/core/scene';
 import { UniversalCamera } from '@babylonjs/core/Cameras/universalCamera';
-import { Vector3 } from '@babylonjs/core/Maths/math.vector';
+import { Vector2, Vector3, Vector4 } from '@babylonjs/core/Maths/math.vector';
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 import { ShaderMaterial } from '@babylonjs/core/Materials/shaderMaterial';
+import { Texture } from '@babylonjs/core/Materials/Textures/texture';
 import { VideoTexture } from '@babylonjs/core/Materials/Textures/videoTexture';
 import '@babylonjs/core/Engines/Extensions/engine.dynamicTexture';
 import '@babylonjs/core/Engines/Extensions/engine.videoTexture';
@@ -37,11 +38,49 @@ let data = shallowReactive({
 function createShaderMaterial(shader, scene) {
     let material = new ShaderMaterial(shader, scene, BASE_URL + 'shaders/' + shader, {
         attributes: ['position', 'uv'],
-        uniforms: ['worldViewProjection', 'time'],
-        samplers: ['image']
+        uniforms: shader === 'custom' ? ['worldViewProjection', 'time', 'flight', 'playerBounds', 'ballBounds', 'playerSize'] : ['worldViewProjection', 'time'],
+        samplers: shader === 'custom' ? ['image', 'moonShot', 'playerPhoto', 'ballPhoto'] : ['image']
     });
     material.backFaceCulling = false;
     return material;
+}
+
+// Measure the visible portion once, ignoring transparent margins in the WebP.
+function loadCutout(file, sampler, bounds, player = false) {
+    const material = data.materials.custom;
+    const url = BASE_URL + file;
+    const texture = new Texture(url, data.scene, false, false, Texture.TRILINEAR_SAMPLINGMODE);
+    texture.wrapU = texture.wrapV = Texture.CLAMP_ADDRESSMODE;
+    material.setTexture(sampler, texture);
+    material.setVector4(bounds, new Vector4(0, 0, 1, 1));
+    const img = new Image();
+    img.onload = () => {
+        const w = img.naturalWidth, h = img.naturalHeight;
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0);
+        const pixels = ctx.getImageData(0, 0, w, h).data;
+        let left = w, top = h, right = -1, bottom = -1;
+        for (let y = 0; y < h; y++) {
+            for (let x = 0; x < w; x++) {
+                if (pixels[4 * (y * w + x) + 3] < 48) continue;
+                left = Math.min(left, x);
+                right = Math.max(right, x);
+                top = Math.min(top, y);
+                bottom = Math.max(bottom, y);
+            }
+        }
+        if (right < left) return;
+        const width = right - left + 1, height = bottom - top + 1;
+        material.setVector4(bounds, new Vector4(left / w, top / h, width / w, height / h));
+        if (player) {
+            const scale = Math.min(136 / height, 62 / width);
+            material.setVector2('playerSize', new Vector2(width * scale, height * scale));
+        }
+    };
+    img.src = url;
 }
 
 function selectFilter(event) {
@@ -111,6 +150,7 @@ function startStop(event) {
 onMounted(() => {
     // Get the canvas element from the DOM
     const canvas = document.getElementById('renderCanvas');
+
     canvas.width = 800;
     canvas.height = 450;
 
@@ -149,12 +189,21 @@ onMounted(() => {
                                            false, VideoTexture.BILINEAR_SAMPLINGMODE, 
                                            {autoUpdateTexture: true, autoPlay: true, loop: true, muted: true});
 
+    // Temporary Slow down video for coordinate tracking
+    data.textures.video.video.playbackRate = 1.0;
+
     data.materials.standard.setTexture('image', data.textures.video);
     data.materials.blackwhite.setTexture('image', data.textures.video);
     data.materials.fisheye.setTexture('image', data.textures.video);
     data.materials.ripple.setTexture('image', data.textures.video);
     data.materials.toon.setTexture('image', data.textures.video);
     data.materials.custom.setTexture('image', data.textures.video);
+    // The source photo uses top-left pixel coordinates, so disable vertical flipping.
+    const photo = new Texture(BASE_URL + 'moon-shot.jpg', data.scene, true, false, Texture.BILINEAR_SAMPLINGMODE);
+    data.materials.custom.setTexture('moonShot', photo);
+    data.materials.custom.setVector2('playerSize', new Vector2(42, 136));
+    loadCutout('curry.png', 'playerPhoto', 'playerBounds', true);
+    loadCutout('basketball.png', 'ballPhoto', 'ballBounds');
 
     // Create simple rectangle model
     let rect = new Mesh('rect', data.scene);
@@ -188,6 +237,12 @@ onMounted(() => {
         
         // Pass elapsed time to the ripple shader
         data.materials.ripple.setFloat('time', performance.now() / 1000);
+
+        // Synchronize custom shader with video playback
+        const video = data.textures.video.video;
+        const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 4.734;
+        data.materials.custom.setFloat('time', video.currentTime);
+        data.materials.custom.setFloat('flight', data.selected_texture === 'video' ? video.currentTime / duration : -1);
 
         if (data.filter !== rect.material.name) {
             rect.material = data.materials[data.filter];
